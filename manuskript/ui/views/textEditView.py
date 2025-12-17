@@ -4,8 +4,8 @@ import re, textwrap
 
 from PyQt5.Qt import QApplication
 from PyQt5.QtCore import QTimer, QModelIndex, Qt, QEvent, pyqtSignal, QRegExp, QLocale, QPersistentModelIndex, QMutex
-from PyQt5.QtGui import QTextBlockFormat, QTextCharFormat, QFont, QColor, QIcon, QMouseEvent, QTextCursor
-from PyQt5.QtWidgets import QWidget, QTextEdit, qApp, QAction, QMenu, QToolTip
+from PyQt5.QtGui import QTextBlockFormat, QTextCharFormat, QFont, QColor, QIcon, QMouseEvent, QTextCursor, QBrush
+from PyQt5.QtWidgets import QWidget, QTextEdit, qApp, QAction, QMenu, QToolTip, QTextEdit as QTextEditBase
 
 from manuskript import settings
 from manuskript.enums import Outline, World, Character, Plot
@@ -24,6 +24,9 @@ LOGGER = logging.getLogger(__name__)
 PLAIN_TRANSLATION_TABLE = {0x2028: "\n", 0x2029: "\n", 0xfdd0: "\n", 0xfdd1: "\n"}
 
 class textEditView(QTextEdit):
+    # Signal emitted when cursor moves to a tracked change position
+    # Emits the change_id (str) or empty string if not on a change
+    changeAtCursorChanged = pyqtSignal(str)
 
     def __init__(self, parent=None, index=None, html=None, spellcheck=None,
                  highlighting=False, dict="", autoResize=False):
@@ -67,6 +70,17 @@ class textEditView(QTextEdit):
 
         self.updateTimer.stop()
         self.updateTimerConnection = self.document().contentsChanged.connect(self.updateTimer.start, F.AUC)
+
+        # Track Changes: Hook into document changes
+        # This connection is always made, but the handler checks if tracking is enabled
+        self._previousText = ""  # Store previous text for deletion tracking
+        self._isInternalEdit = False  # Flag to prevent tracking internal edits (strikethrough re-insertion)
+        self._captureTextBeforeChange()  # Set up text capture before changes
+        self.trackChangesConnection = self.document().contentsChange.connect(self._onContentsChange, F.AUC)
+
+        # Track Changes: Connect cursor position changes to highlight corresponding card
+        self._lastChangeIdAtCursor = ""  # Avoid emitting duplicate signals
+        self.cursorPositionChanged.connect(self._onCursorPositionChanged)
 
         self.setEnabled(False)
 
@@ -174,6 +188,12 @@ class textEditView(QTextEdit):
             self.highlighter = self._highlighterClass(self)
             self.highlighter.setDefaultBlockFormat(self._defaultBlockFormat)
             self.highlighter.updateColorScheme()
+
+        # Track changes signal connection is done lazily in _updateTrackChangesHighlighting
+        # to avoid crashes during initialization when the model isn't ready
+
+        # Connect track changes cursor signal to panel for bidirectional navigation
+        self._connectToTrackChangesPanel()
 
     def loadFontSettings(self):
         if self._fromTheme or \
@@ -336,6 +356,12 @@ class textEditView(QTextEdit):
 
         self._updating.unlock()
 
+        # Update previous text for track changes
+        self._previousText = self.toPlainText()
+
+        # Update track changes highlighting after text loads
+        self._updateTrackChangesHighlighting()
+
     def submit(self):
         if self.updateTimer:
             self.updateTimer.stop()
@@ -367,6 +393,349 @@ class textEditView(QTextEdit):
 
         if event.key() == Qt.Key_Space:
             self.submit()
+
+    #######################################################################
+    # Track Changes
+    #######################################################################
+
+    def _captureTextBeforeChange(self):
+        """Capture current document text before any changes"""
+        self._previousText = self.toPlainText()
+
+    def _onContentsChange(self, position, charsRemoved, charsAdded):
+        """
+        Handle character-level changes for track changes system.
+
+        This is connected to QTextDocument.contentsChange signal which provides:
+        - position: Character position where change occurred
+        - charsRemoved: Number of characters removed
+        - charsAdded: Number of characters added
+
+        Creates TrackedChange objects and adds them to the item's TrackChangesManager.
+        """
+        # Skip if track changes is disabled
+        if not settings.trackChangesEnabled:
+            return
+
+        # Skip if we're doing an internal edit (re-inserting strikethrough text)
+        if self._isInternalEdit:
+            return
+
+        # Skip if we're in a programmatic update (loading from model)
+        # QMutex doesn't have locked(), so we try to lock and immediately unlock if successful
+        if not self._updating.tryLock():
+            return  # Mutex is already locked, skip
+        self._updating.unlock()  # We got the lock, unlock and continue
+
+        # Skip if no valid index
+        if not self._index or not self._index.isValid():
+            return
+
+        # Get the outline item
+        # QPersistentModelIndex needs to be converted to QModelIndex first
+        index = QModelIndex(self._index)
+        item = index.internalPointer()
+        if not item:
+            return
+
+        # Only track changes for text items (not metadata fields)
+        if self._column != Outline.text:
+            return
+
+        # Get the track changes manager
+        from manuskript.models.trackChanges import createTrackedChange, ChangeType
+        tcm = item.getTrackChangesManager()
+
+        # Handle deletions
+        if charsRemoved > 0:
+            # Capture the deleted text from the previous document state
+            deleted_text = ""
+            try:
+                if self._previousText and position < len(self._previousText):
+                    end_pos = min(position + charsRemoved, len(self._previousText))
+                    deleted_text = self._previousText[position:end_pos]
+                    LOGGER.debug(f"Captured deleted text: '{deleted_text}'")
+            except Exception as e:
+                LOGGER.error(f"Error capturing deleted text: {e}")
+                deleted_text = "<deleted text>"
+
+            if not deleted_text:
+                deleted_text = "<deleted text>"
+
+            change = createTrackedChange(
+                change_type=ChangeType.DELETION,
+                position=position,
+                content=deleted_text,
+                outline_item_id=item.ID(),
+                length=charsRemoved
+            )
+            tcm.addChange(change)
+
+            # Re-insert the deleted text with strikethrough formatting
+            # This shows the deletion visually like Google Docs
+            if deleted_text and deleted_text != "<deleted text>":
+                self._insertStrikethroughText(position, deleted_text)
+
+        # Handle insertions
+        if charsAdded > 0:
+            # Get the inserted text from the document
+            cursor = self.textCursor()
+            cursor.setPosition(position)
+            cursor.setPosition(position + charsAdded, cursor.KeepAnchor)
+            inserted_text = cursor.selectedText()
+
+            # Qt uses special Unicode characters for paragraph separators
+            # Convert them to newlines
+            inserted_text = inserted_text.replace('\u2029', '\n')
+
+            change = createTrackedChange(
+                change_type=ChangeType.INSERTION,
+                position=position,
+                content=inserted_text,
+                outline_item_id=item.ID(),
+                length=0
+            )
+            tcm.addChange(change)
+
+        # Update previous text for next change
+        self._previousText = self.toPlainText()
+
+        # Update inline highlighting
+        self._updateTrackChangesHighlighting()
+
+    def _updateTrackChangesHighlighting(self):
+        """
+        Update the inline visual highlighting for tracked changes.
+
+        Uses QTextEdit.setExtraSelections() to overlay change highlighting
+        on top of the existing syntax highlighting without conflicts.
+        """
+        # Skip if inline highlighting is disabled
+        if not settings.trackChangesShowInline:
+            self.setExtraSelections([])
+            return
+
+        # Skip if no valid index
+        if not self._index or not self._index.isValid():
+            return
+
+        # Only highlight for text column
+        if self._column != Outline.text:
+            return
+
+        # Safety check: ensure we have an outline model
+        try:
+            model = self._index.model()
+            if not model or type(model).__name__ != 'outlineModel':
+                return
+
+            # Get the outline item safely
+            index = QModelIndex(self._index)
+            if not index.isValid():
+                return
+
+            item = index.internalPointer()
+            if not item:
+                return
+
+            # Get the track changes manager
+            if not hasattr(item, 'getTrackChangesManager'):
+                return
+
+            tcm = item.getTrackChangesManager()
+            if not tcm or not tcm.pending_changes:
+                self.setExtraSelections([])
+                return
+        except Exception as e:
+            LOGGER.debug(f"Track changes highlighting skipped: {e}")
+            return
+
+        # Import change types
+        from manuskript.models.trackChanges import ChangeType, ChangeStatus
+
+        # Build extra selections for each pending change
+        extra_selections = []
+        doc_length = len(self.toPlainText())
+
+        # Colors for track changes
+        insertion_bg = QColor(0, 170, 0, 40)  # Light green
+        insertion_underline = QColor("#00AA00")  # Green
+        deletion_bg = QColor(170, 0, 0, 60)  # Light red
+
+        for change in tcm.pending_changes:
+            if change.status != ChangeStatus.PENDING:
+                continue
+
+            selection = QTextEditBase.ExtraSelection()
+            cursor = self.textCursor()
+
+            if change.type == ChangeType.INSERTION:
+                # Highlight the inserted text
+                start_pos = change.position
+                end_pos = change.position + len(change.content)
+
+                # Validate positions
+                if start_pos < 0 or start_pos > doc_length:
+                    continue
+                end_pos = min(end_pos, doc_length)
+
+                if end_pos <= start_pos:
+                    continue
+
+                cursor.setPosition(start_pos)
+                cursor.setPosition(end_pos, QTextCursor.KeepAnchor)
+
+                # Format: green background with underline
+                fmt = QTextCharFormat()
+                fmt.setBackground(QBrush(insertion_bg))
+                fmt.setFontUnderline(True)
+                fmt.setUnderlineColor(insertion_underline)
+                fmt.setUnderlineStyle(QTextCharFormat.SingleUnderline)
+                fmt.setToolTip(f"Insertion by {change.user}\n\"{change.content[:50]}\"")
+
+                selection.cursor = cursor
+                selection.format = fmt
+                extra_selections.append(selection)
+
+            elif change.type == ChangeType.DELETION:
+                # Mark the deletion point with highlighting on adjacent character
+                del_pos = change.position
+
+                # Validate position
+                if del_pos < 0 or del_pos > doc_length:
+                    continue
+
+                # If at end, highlight last char; otherwise highlight char at deletion point
+                if del_pos >= doc_length:
+                    if doc_length > 0:
+                        cursor.setPosition(doc_length - 1)
+                        cursor.setPosition(doc_length, QTextCursor.KeepAnchor)
+                    else:
+                        continue
+                else:
+                    cursor.setPosition(del_pos)
+                    cursor.setPosition(del_pos + 1, QTextCursor.KeepAnchor)
+
+                # Format: red background to indicate deletion occurred here
+                fmt = QTextCharFormat()
+                fmt.setBackground(QBrush(deletion_bg))
+                fmt.setToolTip(f"Deleted by {change.user}\n\"{change.content[:100]}\"")
+
+                selection.cursor = cursor
+                selection.format = fmt
+                extra_selections.append(selection)
+
+        self.setExtraSelections(extra_selections)
+
+    def refreshTrackChangesHighlighting(self):
+        """
+        Public method to refresh track changes highlighting.
+        Called when view mode changes or changes are accepted/rejected.
+        """
+        self._updateTrackChangesHighlighting()
+
+    def _connectToTrackChangesPanel(self):
+        """
+        Connect the changeAtCursorChanged signal to the trackChangesView panel.
+        This enables bidirectional navigation: clicking modified text highlights
+        the corresponding change card in the panel.
+        """
+        try:
+            from manuskript.functions import mainWindow
+            mw = mainWindow()
+            if mw and hasattr(mw, 'trackChangesView'):
+                # Use UniqueConnection to prevent duplicate connections
+                self.changeAtCursorChanged.connect(
+                    mw.trackChangesView.highlightChangeById, F.AUC)
+        except Exception as e:
+            LOGGER.debug(f"Could not connect to track changes panel: {e}")
+
+    def _onCursorPositionChanged(self):
+        """
+        Called when cursor position changes - find change at position and emit signal.
+        This enables bidirectional navigation: clicking text highlights the card.
+        """
+        # Skip if track changes is disabled
+        if not settings.trackChangesEnabled:
+            return
+
+        # Skip if no valid index
+        if not self._index or not self._index.isValid():
+            return
+
+        # Only track for text column
+        if self._column != Outline.text:
+            return
+
+        try:
+            # Get cursor position
+            cursor = self.textCursor()
+            position = cursor.position()
+
+            # Get the outline item
+            index = QModelIndex(self._index)
+            item = index.internalPointer()
+            if not item or not hasattr(item, 'getTrackChangesManager'):
+                return
+
+            # Find change at this position
+            tcm = item.getTrackChangesManager()
+            if not tcm:
+                return
+
+            change = tcm.getChangeAtPosition(position)
+            change_id = change.id if change else ""
+
+            # Only emit if the change ID is different from last time
+            if change_id != self._lastChangeIdAtCursor:
+                self._lastChangeIdAtCursor = change_id
+                self.changeAtCursorChanged.emit(change_id)
+
+        except Exception as e:
+            LOGGER.debug(f"Error in cursor position change handler: {e}")
+
+    def _insertStrikethroughText(self, position, text):
+        """
+        Re-insert deleted text with strikethrough and pink background formatting.
+
+        This creates the Google Docs-style visual effect where deleted text
+        remains visible but is marked as deleted.
+
+        Args:
+            position: Position where the deleted text was
+            text: The deleted text to re-insert with formatting
+        """
+        if not text:
+            return
+
+        try:
+            # Set flag to prevent this insertion from being tracked
+            self._isInternalEdit = True
+
+            # Create cursor at deletion position
+            cursor = self.textCursor()
+            cursor.setPosition(position)
+
+            # Create the strikethrough + pink background format
+            fmt = QTextCharFormat()
+            fmt.setFontStrikeOut(True)
+            fmt.setBackground(QBrush(QColor(255, 182, 193, 150)))  # Light pink with alpha
+            fmt.setForeground(QBrush(QColor(180, 0, 0)))  # Dark red text
+
+            # Insert the text with formatting
+            cursor.insertText(text, fmt)
+
+            # Update previous text to include the re-inserted text
+            self._previousText = self.toPlainText()
+
+            LOGGER.debug(f"Inserted strikethrough text at position {position}: '{text[:20]}...'")
+
+        except Exception as e:
+            LOGGER.error(f"Error inserting strikethrough text: {e}")
+
+        finally:
+            # Always reset the flag
+            self._isInternalEdit = False
 
     # -----------------------------------------------------------------------------------------------------
     # Resize stuff

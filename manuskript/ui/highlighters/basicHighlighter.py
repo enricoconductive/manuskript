@@ -26,7 +26,7 @@ class BasicHighlighter(QSyntaxHighlighter):
         self.backgroundColor = QColor(S.base)
         self.markupColor = QColor(S.textLight)
         self.linkColor = QColor(S.link)
-        self.spellingErrorColor = QColor(Qt.red)
+        self.spellingErrorColor = QColor(Qt.yellow)
 
         # Matches during checking can be separated by their type (all of them listed here):
         # https://languagetool.org/development/api/org/languagetool/rules/ITSIssueType.html
@@ -188,6 +188,6 @@ class BasicHighlighter(QSyntaxHighlighter):
 
                     format = self.format(match.start)
                     format.setUnderlineColor(highlight_color)
-                    # SpellCheckUnderline fails with some fonts
-                    format.setUnderlineStyle(QTextCharFormat.WaveUnderline)
+                    # DashUnderline for thick, visible underline
+                    format.setUnderlineStyle(QTextCharFormat.DashUnderline)
                     self.setFormat(match.start, match.end - match.start, format)

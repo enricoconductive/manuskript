@@ -26,6 +26,7 @@ from lxml import etree as ET
 from manuskript.load_save.version_0 import loadFilesFromZip
 from manuskript.models.characterModel import CharacterInfo
 from manuskript.models import outlineItem
+from manuskript.models.trackChanges import TrackedChange, TrackedComment, ChangeType, ChangeStatus
 from manuskript.ui.listDialog import ListDialog
 
 import logging
@@ -264,6 +265,11 @@ def saveProject(zip=None):
     # Writes revisions (if asked for)
     if settings.revisions["keep"]:
         files.append(("revisions.xml", mdl.saveToXML()))
+
+    # Writes track changes
+    tcXML = saveTrackChanges(mdl.rootItem)
+    if tcXML:
+        files.append(("trackchanges.xml", tcXML))
 
     ####################################################################################################################
     # World
@@ -923,6 +929,11 @@ def loadProject(project, zip=None):
         root = ET.fromstring(files["revisions.xml"])
         appendRevisions(mdl, root)
 
+    # Loads track changes
+    if "trackchanges.xml" in files:
+        root = ET.fromstring(files["trackchanges.xml"])
+        loadTrackChanges(root, mdl)
+
     # Check IDS
     mdl.rootItem.checkIDs()
 
@@ -1134,3 +1145,137 @@ def parseMMDFile(text, asDict=False):
         return md, body
     else:
         return mdd, body
+
+
+####################################################################################################################
+# TRACK CHANGES
+####################################################################################################################
+
+def saveTrackChanges(rootItem):
+    """
+    Saves track changes to XML format.
+
+    @param rootItem: root outline item
+    @return: XML string if there are any changes, None otherwise
+    """
+    root = ET.Element("trackChanges")
+    root.set("version", "1")
+    root.set("enabled", str(settings.trackChangesEnabled))
+
+    hasChanges = False
+
+    def processItem(item):
+        nonlocal hasChanges
+
+        tcm = item.trackChangesManager
+        if tcm and (tcm.pending_changes or tcm.accepted_changes or tcm.rejected_changes or tcm.comments):
+            hasChanges = True
+            itemElem = ET.SubElement(root, "outlineItem")
+            itemElem.set("ID", item.ID())
+
+            # Save all changes (pending, accepted, rejected)
+            for changeList in [tcm.pending_changes, tcm.accepted_changes, tcm.rejected_changes]:
+                for change in changeList:
+                    changeElem = ET.SubElement(itemElem, "change")
+                    changeElem.set("id", change.id)
+                    changeElem.set("type", change.type.name.lower())
+                    changeElem.set("position", str(change.position))
+                    changeElem.set("content", change.content)
+                    changeElem.set("user", change.user)
+                    changeElem.set("timestamp", str(change.timestamp))
+                    changeElem.set("status", change.status.name.lower())
+                    if change.length:
+                        changeElem.set("length", str(change.length))
+                    if change.merge_group:
+                        changeElem.set("mergeGroup", change.merge_group)
+
+            # Save comments
+            for comment in tcm.comments:
+                commentElem = ET.SubElement(itemElem, "comment")
+                commentElem.set("id", comment.id)
+                commentElem.set("position", str(comment.position))
+                commentElem.set("length", str(comment.length))
+                commentElem.set("user", comment.user)
+                commentElem.set("timestamp", str(comment.timestamp))
+                commentElem.set("text", comment.text)
+                commentElem.set("resolved", str(comment.resolved))
+                if comment.linked_change_id:
+                    commentElem.set("linkedChangeId", comment.linked_change_id)
+
+        # Process children
+        for child in item.children():
+            processItem(child)
+
+    processItem(rootItem)
+
+    if hasChanges:
+        return ET.tostring(root, encoding="UTF-8", xml_declaration=True, pretty_print=True)
+    return None
+
+
+def loadTrackChanges(root, mdl):
+    """
+    Loads track changes from XML.
+
+    @param root: XML root element
+    @param mdl: outline model
+    """
+    # Load enabled setting
+    if root.get("enabled"):
+        settings.trackChangesEnabled = root.get("enabled").lower() == "true"
+
+    for itemElem in root.findall("outlineItem"):
+        item_id = itemElem.get("ID")
+        item = mdl.getItemByID(item_id)
+
+        if item:
+            # Get or create track changes manager
+            tcm = item.getTrackChangesManager()
+
+            # Load changes
+            for changeElem in itemElem.findall("change"):
+                try:
+                    change_type = ChangeType[changeElem.get("type").upper()]
+                    change_status = ChangeStatus[changeElem.get("status").upper()]
+
+                    change = TrackedChange(
+                        id=changeElem.get("id"),
+                        type=change_type,
+                        position=int(changeElem.get("position")),
+                        content=changeElem.get("content"),
+                        user=changeElem.get("user"),
+                        timestamp=float(changeElem.get("timestamp")),
+                        status=change_status,
+                        length=int(changeElem.get("length", "0")),
+                        outline_item_id=item_id,
+                        merge_group=changeElem.get("mergeGroup")
+                    )
+
+                    # Add to appropriate list based on status
+                    if change_status == ChangeStatus.PENDING:
+                        tcm.pending_changes.append(change)
+                    elif change_status == ChangeStatus.ACCEPTED:
+                        tcm.accepted_changes.append(change)
+                    elif change_status == ChangeStatus.REJECTED:
+                        tcm.rejected_changes.append(change)
+
+                except Exception as e:
+                    LOGGER.error(f"Error loading track change: {e}")
+
+            # Load comments
+            for commentElem in itemElem.findall("comment"):
+                try:
+                    comment = TrackedComment(
+                        id=commentElem.get("id"),
+                        position=int(commentElem.get("position")),
+                        length=int(commentElem.get("length")),
+                        user=commentElem.get("user"),
+                        timestamp=float(commentElem.get("timestamp")),
+                        text=commentElem.get("text"),
+                        resolved=commentElem.get("resolved").lower() == "true",
+                        outline_item_id=item_id,
+                        linked_change_id=commentElem.get("linkedChangeId")
+                    )
+                    tcm.comments.append(comment)
+                except Exception as e:
+                    LOGGER.error(f"Error loading track comment: {e}")

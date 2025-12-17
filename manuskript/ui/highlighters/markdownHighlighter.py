@@ -675,8 +675,8 @@ class MarkdownHighlighter(BasicHighlighter):
             if self.typingPaused or cursorPosInBlock != startIndex + length:
                 spellingErrorFormat = self.format(startIndex)
                 spellingErrorFormat.setUnderlineColor(self.spellingErrorColor)
-                spellingErrorFormat.setUnderlineStyle(
-                    qApp.style().styleHint(QStyle.SH_SpellCheckUnderlineStyle))
+                # DashUnderline for thick, visible underline
+                spellingErrorFormat.setUnderlineStyle(QTextCharFormat.DashUnderline)
 
                 self.setFormat(startIndex, length, spellingErrorFormat)
 

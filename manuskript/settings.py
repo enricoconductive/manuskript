@@ -71,7 +71,7 @@ textEditor = {
     "background": "",
     "fontColor": "",
     "font": qApp.font().toString(),
-    "misspelled": "#F00",
+    "misspelled": "#FFFF00",  # Bright yellow for visibility
     "lineSpacing": 100,
     "tabWidth": 20,
     "indent": False,
@@ -114,6 +114,12 @@ tooltipStyle = {
     "borderColor": "#767676"
 }
 
+# Track Changes
+trackChangesEnabled = False
+trackChangesShowInline = True  # Show markup vs clean view
+trackChangesColorPerUser = True  # Use different colors for different users
+trackChangesUsername = None  # If None, use getpass.getuser()
+
 viewMode = "fiction"  # simple, fiction
 saveToZip = False
 dontShowDeleteWarning = False
@@ -144,7 +150,8 @@ def save(filename=None, protocol=None):
     global spellcheck, dict, corkSliderFactor, viewSettings, corkSizeFactor, folderView, lastTab, openIndexes, \
            progressChars, autoSave, autoSaveDelay, saveOnQuit, autoSaveNoChanges, autoSaveNoChangesDelay, outlineViewColumns, \
            corkBackground, corkStyle, fullScreenTheme, defaultTextType, textEditor, revisions, frequencyAnalyzer, viewMode, \
-           saveToZip, dontShowDeleteWarning, fullscreenSettings, tooltipStyle
+           saveToZip, dontShowDeleteWarning, fullscreenSettings, tooltipStyle, trackChangesEnabled, \
+           trackChangesShowInline, trackChangesColorPerUser, trackChangesUsername
 
     allSettings = {
         "viewSettings": viewSettings,
@@ -175,6 +182,10 @@ def save(filename=None, protocol=None):
         "saveToZip": saveToZip,
         "dontShowDeleteWarning": dontShowDeleteWarning,
         "tooltipStyle": tooltipStyle,
+        "trackChangesEnabled": trackChangesEnabled,
+        "trackChangesShowInline": trackChangesShowInline,
+        "trackChangesColorPerUser": trackChangesColorPerUser,
+        "trackChangesUsername": trackChangesUsername,
     }
 
     #pp=pprint.PrettyPrinter(indent=4, compact=False)
@@ -355,3 +366,19 @@ def load(string, fromString=False, protocol=None):
         if "useSystemDefaultsForTooltips" not in loaded_tooltip_style:
             loaded_tooltip_style["useSystemDefaultsForTooltips"] = True
         tooltipStyle = loaded_tooltip_style
+
+    if "trackChangesEnabled" in allSettings:
+        global trackChangesEnabled
+        trackChangesEnabled = allSettings["trackChangesEnabled"]
+
+    if "trackChangesShowInline" in allSettings:
+        global trackChangesShowInline
+        trackChangesShowInline = allSettings["trackChangesShowInline"]
+
+    if "trackChangesColorPerUser" in allSettings:
+        global trackChangesColorPerUser
+        trackChangesColorPerUser = allSettings["trackChangesColorPerUser"]
+
+    if "trackChangesUsername" in allSettings:
+        global trackChangesUsername
+        trackChangesUsername = allSettings["trackChangesUsername"]

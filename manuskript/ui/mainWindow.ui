@@ -1876,6 +1876,7 @@
                </widget>
                <widget class="mainEditor" name="mainEditor" native="true"/>
                <widget class="metadataView" name="redacMetadata" native="true"/>
+               <widget class="trackChangesView" name="trackChangesView" native="true"/>
               </widget>
               <widget class="storylineView" name="storylineView" native="true"/>
              </widget>
@@ -2918,6 +2919,12 @@
    <class>storylineView</class>
    <extends>QWidget</extends>
    <header>manuskript.ui.views.storylineView.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>trackChangesView</class>
+   <extends>QWidget</extends>
+   <header>manuskript.ui.views.trackChangesView.h</header>
    <container>1</container>
   </customwidget>
  </customwidgets>

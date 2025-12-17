@@ -7,7 +7,8 @@ import re
 from PyQt5.Qt import qVersion, PYQT_VERSION_STR
 from PyQt5.QtCore import (pyqtSignal, QSignalMapper, QTimer, QSettings, Qt, QPoint,
                           QRegExp, QUrl, QSize, QModelIndex)
-from PyQt5.QtGui import QStandardItemModel, QIcon, QColor, QStandardItem
+from PyQt5.QtGui import QStandardItemModel, QIcon, QColor, QStandardItem, QKeySequence
+from PyQt5.QtWidgets import QShortcut
 from PyQt5.QtWidgets import QMainWindow, QHeaderView, qApp, QMenu, QActionGroup, QAction, QStyle, QListWidgetItem, \
     QLabel, QDockWidget, QWidget, QMessageBox, QLineEdit, QTextEdit, QTreeView, QDialog, QTableView
 
@@ -36,6 +37,7 @@ from manuskript.ui.tools.targets import TargetsDialog
 from manuskript.ui.views.outlineDelegates import outlineCharacterDelegate
 from manuskript.ui.views.plotDelegate import plotDelegate
 from manuskript.ui.views.MDEditView import MDEditView
+from manuskript.ui.views.trackChangesView import trackChangesView
 from manuskript.ui.statusLabel import statusLabel
 from manuskript.ui.bulkInfoManager import Ui_BulkInfoManager
 
@@ -1430,6 +1432,13 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.treeRedacOutline.selectionModel().selectionChanged.connect(self.redacMetadata.selectionChanged, F.AUC)
         self.treeRedacOutline.clicked.connect(self.redacMetadata.selectionChanged, F.AUC)
 
+        # Connect track changes panel to selection
+        self.treeRedacOutline.selectionModel().selectionChanged.connect(self.trackChangesView.setCurrentOutlineItem, F.AUC)
+
+        # Connect track changes: clicking text -> highlights corresponding card in panel
+        # We connect all existing textEditView children; new editors get connected via mainEditor
+        self._connectTrackChangesEditors()
+
         self.treeRedacOutline.selectionModel().selectionChanged.connect(self.mainEditor.selectionChanged, F.AUC)
 
         # Cheat Sheet
@@ -1628,12 +1637,22 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
         style.styleMainWindow(self)
 
+        # trackChangesView should be created by setupUi from mainWindow.ui
+        if not hasattr(self, 'trackChangesView'):
+            LOGGER.warning("trackChangesView not created by UI, creating as fallback")
+            self.trackChangesView = trackChangesView(self)
+
         # Tool bar on the right
         self.toolbar = collapsibleDockWidgets(Qt.RightDockWidgetArea, self)
         self.toolbar.addCustomWidget(self.tr("Book summary"), self.grpPlotSummary, self.TabPlots, False)
         self.toolbar.addCustomWidget(self.tr("Project tree"), self.treeRedacWidget, self.TabRedac, True)
         self.toolbar.addCustomWidget(self.tr("Metadata"), self.redacMetadata, self.TabRedac, False)
         self.toolbar.addCustomWidget(self.tr("Story line"), self.storylineView, self.TabRedac, False)
+        self.toolbar.addCustomWidget(self.tr("Track Changes"), self.trackChangesView, self.TabRedac, False)
+
+        # Track Changes keyboard shortcuts
+        self._setupTrackChangesShortcuts()
+
         if self._toolbarState:
             self.toolbar.restoreState(self._toolbarState)
 
@@ -1846,6 +1865,83 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         for w in self.findChildren(textEditView, QRegExp(".*"),
                                    Qt.FindChildrenRecursively):
             w.toggleSpellcheck(val)
+
+    ###############################################################################
+    # TRACK CHANGES SHORTCUTS
+    ###############################################################################
+
+    def _setupTrackChangesShortcuts(self):
+        """Set up keyboard shortcuts for track changes functionality"""
+        # Ctrl+Shift+E: Toggle track changes on/off
+        shortcut = QShortcut(QKeySequence("Ctrl+Shift+E"), self)
+        shortcut.activated.connect(self._toggleTrackChanges)
+
+        # Ctrl+Shift+A: Accept current change
+        shortcut = QShortcut(QKeySequence("Ctrl+Shift+A"), self)
+        shortcut.activated.connect(self._acceptCurrentChange)
+
+        # Ctrl+Shift+R: Reject current change
+        shortcut = QShortcut(QKeySequence("Ctrl+Shift+R"), self)
+        shortcut.activated.connect(self._rejectCurrentChange)
+
+        # Alt+Down: Navigate to next change
+        shortcut = QShortcut(QKeySequence("Alt+Down"), self)
+        shortcut.activated.connect(self._navigateNextChange)
+
+        # Alt+Up: Navigate to previous change
+        shortcut = QShortcut(QKeySequence("Alt+Up"), self)
+        shortcut.activated.connect(self._navigatePreviousChange)
+
+        LOGGER.info("Track changes shortcuts initialized")
+
+    def _toggleTrackChanges(self):
+        """Toggle track changes on/off via keyboard shortcut"""
+        if hasattr(self, 'trackChangesView'):
+            current = self.trackChangesView.chkTrackChanges.isChecked()
+            self.trackChangesView.chkTrackChanges.setChecked(not current)
+
+    def _acceptCurrentChange(self):
+        """Accept the currently selected change via keyboard shortcut"""
+        if hasattr(self, 'trackChangesView'):
+            self.trackChangesView.acceptSelected()
+
+    def _rejectCurrentChange(self):
+        """Reject the currently selected change via keyboard shortcut"""
+        if hasattr(self, 'trackChangesView'):
+            self.trackChangesView.rejectSelected()
+
+    def _navigateNextChange(self):
+        """Navigate to next change via keyboard shortcut"""
+        if hasattr(self, 'trackChangesView'):
+            self.trackChangesView.navigateNext()
+
+    def _navigatePreviousChange(self):
+        """Navigate to previous change via keyboard shortcut"""
+        if hasattr(self, 'trackChangesView'):
+            self.trackChangesView.navigatePrevious()
+
+    def _connectTrackChangesEditors(self):
+        """Connect track changes signals from all textEditView editors to panel.
+
+        This connects the changeAtCursorChanged signal from editors to the
+        trackChangesView.highlightChangeById slot, enabling bidirectional
+        navigation: clicking on modified text highlights the corresponding
+        change card in the panel.
+        """
+        if not hasattr(self, 'trackChangesView'):
+            return
+
+        from PyQt5.QtCore import QRegExp
+        for editor in self.findChildren(textEditView, QRegExp(".*"),
+                                        Qt.FindChildrenRecursively):
+            try:
+                # Check if signal exists (it should, we added it)
+                if hasattr(editor, 'changeAtCursorChanged'):
+                    # Use UniqueConnection to prevent duplicate connections
+                    editor.changeAtCursorChanged.connect(
+                        self.trackChangesView.highlightChangeById, F.AUC)
+            except Exception as e:
+                LOGGER.debug(f"Could not connect track changes signal for editor: {e}")
 
     ###############################################################################
     # SETTINGS

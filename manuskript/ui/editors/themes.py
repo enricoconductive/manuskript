@@ -38,7 +38,7 @@ def loadThemeDatas(themeFile):
     # Text Options
     loadThemeSetting(_themeData, settings, "Text/Color", "#ffffff")
     loadThemeSetting(_themeData, settings, "Text/Font", qApp.font().toString())
-    loadThemeSetting(_themeData, settings, "Text/Misspelled", "#ff0000")
+    loadThemeSetting(_themeData, settings, "Text/Misspelled", "#FFFF00")
 
     # Paragraph Options
     loadThemeSetting(_themeData, settings, "Spacings/Alignment", 0)

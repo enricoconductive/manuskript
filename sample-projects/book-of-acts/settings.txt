@@ -9,8 +9,9 @@
     },
     "corkSizeFactor": 84,
     "corkStyle": "new",
+    "countSpaces": true,
     "defaultTextType": "md",
-    "dict": "en_US",
+    "dict": "PyEnchant:en_GB",
     "dontShowDeleteWarning": false,
     "folderView": "cork",
     "frequencyAnalyzer": {
@@ -20,8 +21,17 @@
         "wordMin": 1
     },
     "fullScreenTheme": "gentleblues",
+    "fullscreenSettings": {
+        "autohide-bottom": true,
+        "autohide-left": true,
+        "autohide-top": true
+    },
     "lastTab": 6,
     "openIndexes": [
+        0,
+        [
+            "109"
+        ],
         null
     ],
     "outlineViewColumns": [
@@ -33,6 +43,7 @@
         13,
         7
     ],
+    "progressChars": false,
     "revisions": {
         "keep": true,
         "rules": {
@@ -46,12 +57,14 @@
     },
     "saveOnQuit": true,
     "saveToZip": false,
-    "spellcheck": false,
+    "spellcheck": true,
     "textEditor": {
+        "alwaysCenter": false,
         "background": "#fff",
         "backgroundTransparent": false,
         "cursorNotBlinking": false,
         "cursorWidth": 1,
+        "focusMode": false,
         "font": "DejaVu Sans,10,-1,5,50,0,0,0,0,0",
         "fontColor": "#000",
         "indent": true,
@@ -64,6 +77,12 @@
         "spacingBelow": 5,
         "tabWidth": 20,
         "textAlignment": 0
+    },
+    "tooltipStyle": {
+        "backgroundColor": "#ffffdc",
+        "borderColor": "#767676",
+        "textColor": "#000000",
+        "useSystemDefaultsForTooltips": true
     },
     "viewMode": "fiction",
     "viewSettings": {
@@ -81,10 +100,10 @@
         },
         "Tree": {
             "Background": "Nothing",
-            "Icon": "Nothing",
+            "Icon": "POV",
             "InfoFolder": "Summary",
             "InfoText": "Nothing",
-            "Text": "Compile",
+            "Text": "Nothing",
             "iconSize": 24
         }
     }
