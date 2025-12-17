@@ -5,7 +5,7 @@ import os
 import re
 import sys
 import pathlib
-from random import *
+from random import randint
 
 from PyQt5.QtCore import Qt, QRect, QStandardPaths, QObject, QProcess, QRegExp
 from PyQt5.QtCore import QDir, QUrl, QTimer

@@ -1,6 +1,5 @@
 #!/usr/bin/env python
 # --!-- coding: utf8 --!--
-import random
 import shutil
 
 from PyQt5.QtCore import QUrl

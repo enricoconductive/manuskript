@@ -41,6 +41,9 @@ class outlineItem(abstractItem, searchableItem):
         if not self._data.get(self.enum.compile):
             self._data[self.enum.compile] = 2
 
+        # Track Changes support (lazy initialization)
+        self.trackChangesManager = None
+
     #######################################################################
     # Properties
     #######################################################################
@@ -52,10 +55,10 @@ class outlineItem(abstractItem, searchableItem):
         return self._data[self.enum.type] == "md"
 
     def isMD(self):
-        return self._data[self.enum.type] == "md"
+        return self.isText()
 
     def isMMD(self):
-        return self._data[self.enum.type] == "md"
+        return self.isText()
 
     def text(self):
         return self.data(self.enum.text)
@@ -104,6 +107,19 @@ class outlineItem(abstractItem, searchableItem):
 
     def charCount(self):
         return self._data.get(self.enum.charCount, 0)
+
+    def getTrackChangesManager(self):
+        """
+        Get the TrackChangesManager for this outline item.
+        Lazy initialization: creates manager only when first accessed.
+
+        Returns:
+            TrackChangesManager: The track changes manager for this item
+        """
+        if not self.trackChangesManager:
+            from manuskript.models.trackChanges import TrackChangesManager
+            self.trackChangesManager = TrackChangesManager(self)
+        return self.trackChangesManager
 
     #######################################################################
     # Data

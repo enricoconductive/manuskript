@@ -9,6 +9,7 @@
 *.glade~
 .cache
 .directory
+.DS_Store
 .idea
 .project
 .pydevproject
